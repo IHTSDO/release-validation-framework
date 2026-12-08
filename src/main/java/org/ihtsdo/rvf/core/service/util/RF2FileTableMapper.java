@@ -12,6 +12,8 @@ public class RF2FileTableMapper {
 	// The current convention also renames two refset files, which match both their names below:
 	// AssociationReference -> Association and SimpleRefset -> Simple.
 	private static final String PACKAGE_TYPE_TAG = "(?:Edition|Extension|Derivative)?";
+	// The start of the names of the refset files with one additional concept column (cRefset), e.g. Language
+	private static final String C_REFSET_FILE_PREFIX = "der2_cRefset" + PACKAGE_TYPE_TAG + "_";
 
 	private static final String TEXT_DEFINITION_FILE_HEADER = "sct2_TextDefinition" + PACKAGE_TYPE_TAG + "_";
 	private static final String STATED_RELATIONSHIP_FILE_HEADER = "sct2_StatedRelationship" + PACKAGE_TYPE_TAG + "_";
@@ -19,11 +21,11 @@ public class RF2FileTableMapper {
 	private static final String SIMPLE_MAP_FILE_HEADER = "der2_.*Refset" + PACKAGE_TYPE_TAG + "_.*SimpleMap";
 	private static final String RELATIONSHIP_FILE_HEADER = "sct2_Relationship" + PACKAGE_TYPE_TAG + "_";
 	private static final String RELATIONSHIP_CONCRETE_VALUES_FILE_HEADER = "sct2_RelationshipConcreteValues" + PACKAGE_TYPE_TAG + "_";
-	private static final String LANGUAGE_FILE_HEADER = "der2_cRefset" + PACKAGE_TYPE_TAG + "_.*Language";
+	private static final String LANGUAGE_FILE_HEADER = C_REFSET_FILE_PREFIX + ".*Language";
 	private static final String COMPLEX_MAP_FILE_HEADER = "der2_iissscRefset" + PACKAGE_TYPE_TAG + "_.*ComplexMap";
 	private static final String EXTENDED_MAP_FILE_HEADER = "der2_iisssccRefset" + PACKAGE_TYPE_TAG + "_.*ExtendedMap";
-	private static final String ATTRIBUTE_VALUE_FILE_HEADER = "der2_cRefset" + PACKAGE_TYPE_TAG + "_.*AttributeValue";
-	private static final String ASSOCIATION_REFERENCE_FILE_HEADER = "der2_cRefset" + PACKAGE_TYPE_TAG + "_.*Association(?:Reference)?";
+	private static final String ATTRIBUTE_VALUE_FILE_HEADER = C_REFSET_FILE_PREFIX + ".*AttributeValue";
+	private static final String ASSOCIATION_REFERENCE_FILE_HEADER = C_REFSET_FILE_PREFIX + ".*Association(?:Reference)?";
 	private static final String DESCRIPTION_FILE_HEADER = "sct2_Description" + PACKAGE_TYPE_TAG + "_";
 	private static final String CONCEPT_FILE_HEADER = "sct2_Concept" + PACKAGE_TYPE_TAG + "_";
 	private static final String EXPRESSION_ASSOCIATION_FILE_HEADER = "der2_sscccRefset" + PACKAGE_TYPE_TAG + "_.*ExpressionAssociation";
@@ -32,7 +34,7 @@ public class RF2FileTableMapper {
 	private static final String REFSET_DESCRIPTOR_FILE_HEADER = "der2_cciRefset" + PACKAGE_TYPE_TAG + "_.*RefsetDescriptor";
 	private static final String OWL_EXPRESSION_FILE_HEADER = "sct2_sRefset" + PACKAGE_TYPE_TAG + "_.*OWLExpression";
 	private static final String MRCM_ATTRIBUTE_DOMAIN_FILE_HEADER = "der2_cissccRefset" + PACKAGE_TYPE_TAG + "_.*MRCMAttributeDomain";
-	private static final String MRCM_MODULE_SCOPE_FILE_HEADER = "der2_cRefset" + PACKAGE_TYPE_TAG + "_.*MRCMModuleScope";
+	private static final String MRCM_MODULE_SCOPE_FILE_HEADER = C_REFSET_FILE_PREFIX + ".*MRCMModuleScope";
 	private static final String MRCM_ATRRIBUTE_RANGE_FILE_HEADER = "der2_ssccRefset" + PACKAGE_TYPE_TAG + "_.*MRCMAttributeRange";
 	private static final String MRCM_DOMAIN_FILE_HEADER = "der2_sssssssRefset" + PACKAGE_TYPE_TAG + "_.*MRCMDomain";
 	private static final String DESCRIPTION_TYPE_FILE_HEADER = "der2_ciRefset" + PACKAGE_TYPE_TAG + "_.*DescriptionType";
