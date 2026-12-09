@@ -1,8 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Publishes the assertion store from a corpus checkout in the pinned environment, then runs
-# every assertion in it against an empty release (pack_smoke.py). Run by
+# Publishes the assertion store from a corpus checkout in the pinned environment, checks it
+# binds to what prepare() produces (verify_store.py), then runs every assertion in it
+# against an empty release (pack_smoke.py). Run by
 # the Maven build (pom.xml) after checkout-resources.sh, so the store in the artefact is
 # always built from the corpus the build checked out. Any failure fails the build; a
 # previous store is deleted first, never reused.
@@ -88,6 +89,9 @@ mkdir -p "$(dirname "$OUT")"
 PYTHONDONTWRITEBYTECODE=1 "$VENV/bin/python" "$HERE/publish_store.py" \
   --scripts "$SOURCE/scripts" --manifest-root "$SOURCE" --ddl "$DDL" --out "$OUT.tmp" \
   || { rm -f "$OUT.tmp"; fail "publishing the assertion store from $SOURCE failed (above)"; }
+PYTHONDONTWRITEBYTECODE=1 "$VENV/bin/python" "$HERE/verify_store.py" "$OUT.tmp" \
+  --scripts "$SOURCE/scripts" --ddl "$DDL" \
+  || { rm -f "$OUT.tmp"; fail "the store built from $SOURCE does not bind to what prepare() produces (above)"; }
 PYTHONDONTWRITEBYTECODE=1 "$VENV/bin/python" "$HERE/pack_smoke.py" "$OUT.tmp" \
   || { rm -f "$OUT.tmp"; fail "assertions in the store built from $SOURCE do not execute on DuckDB (above)"; }
 mv "$OUT.tmp" "$OUT"

@@ -66,8 +66,8 @@ corpus commit the MySQL engine imports. The script
 2. deletes any previous store and runs `publish_store.py` over the checkout and
    the DDL into `target/generated-resources/duck/store.json`, which the build
    packages as `duck/store.json`;
-3. runs `pack_smoke.py` on the new store and deletes it, failing the build, if
-   any assertion does not execute.
+3. runs `verify_store.py` and then `pack_smoke.py` on the new store, and deletes
+   it, failing the build, if either check fails.
 
 **The build needs Python 3.12.** With neither `python3.12` nor `uv` with a 3.12
 installed, the script stops the build with a message saying so; there is no
@@ -124,7 +124,7 @@ Then check the result:
 
 | check | proves |
 |---|---|
-| `verify_store.py` | the serialised store binds to exactly what the single-phase `prepare()` produces, for every assertion |
+| `verify_store.py` | the serialised store binds to exactly what the single-phase `prepare()` produces, for every assertion; `build-store.sh` runs it on every build |
 | `pack_smoke.py` | every assertion's statements execute against an empty release with the store's own `tableColumns` and `ports`; `build-store.sh` runs it on every build |
 | `precompile_parity.py` | `bind(precompile(sql)) == prepare(sql)` over the corpus and synthetic probes, for six run configurations; any divergence must fall in a documented class |
 | `procedures_selftest.py` | the host-language ports of the stored procedures reproduce the MySQL bodies, including two deliberate, asserted deviations |
@@ -194,7 +194,7 @@ otherwise surface only at run time as "Table with name ... does not exist".
 
 | file | |
 |---|---|
-| `build-store.sh` | RVF's build step: pinned environment, `publish_store.py` over the checkout, then `pack_smoke.py` on the result |
+| `build-store.sh` | RVF's build step: pinned environment, `publish_store.py` over the checkout, then `verify_store.py` and `pack_smoke.py` on the result |
 | `publish_store.py` | entry point: corpus + DDL -> store.json |
 | `rvfsql.py` | RVF's import/transform pipeline ported, plus the MySQL -> DuckDB dialect pass; `precompile()`/`bind()` and the reference `prepare()` |
 | `procedures.py` | host-language ports of the corpus's stored procedures, as SQL generators |
