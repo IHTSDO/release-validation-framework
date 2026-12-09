@@ -310,6 +310,18 @@ def _strip_indexes(tree):
     return changed
 
 
+def _insert_ignore(tree):
+    """sqlglot's duckdb generator re-emits MySQL's INSERT IGNORE, which DuckDB
+    rejects; DuckDB spells it INSERT OR IGNORE."""
+    changed = False
+    for ins in tree.find_all(exp.Insert):
+        if ins.args.get("ignore"):
+            ins.set("ignore", None)
+            ins.set("alternative", "IGNORE")
+            changed = True
+    return changed
+
+
 def _normalise_exists(tree):
     """`EXISTS (SELECT <anything> ...)` is semantically independent of its select
     list. Several assertions accidentally reference an OUTER alias there (e.g.
@@ -798,6 +810,7 @@ def duckdb_statement(stmt: str) -> str:
         return stmt
     for tree in trees:
         _strip_indexes(tree)
+        _insert_ignore(tree)
         _normalise_exists(tree)
         _having_without_group_by(tree)
         _fix_loose_group_by(tree)
