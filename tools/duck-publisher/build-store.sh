@@ -1,9 +1,10 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Publishes the assertion store from a corpus checkout in the pinned environment, checks it
-# binds to what prepare() produces (verify_store.py), then runs every assertion in it
-# against an empty release (pack_smoke.py). Run by
+# Checks precompile()/bind() reproduces prepare() over a corpus checkout
+# (precompile_parity.py), publishes the assertion store from it in the pinned environment,
+# checks the store binds to what prepare() produces (verify_store.py), then runs every
+# assertion in it against an empty release (pack_smoke.py). Run by
 # the Maven build (pom.xml) after checkout-resources.sh, so the store in the artefact is
 # always built from the corpus the build checked out. Any failure fails the build; a
 # previous store is deleted first, never reused.
@@ -85,6 +86,9 @@ if [ -n "$REF" ]; then
   SOURCE=$CHECKOUT
 fi
 
+PYTHONDONTWRITEBYTECODE=1 "$VENV/bin/python" "$HERE/precompile_parity.py" \
+  --assertions "$SOURCE/scripts" --ddl "$DDL" \
+  || fail "precompile()/bind() does not reproduce prepare() over the corpus at $SOURCE (above)"
 mkdir -p "$(dirname "$OUT")"
 PYTHONDONTWRITEBYTECODE=1 "$VENV/bin/python" "$HERE/publish_store.py" \
   --scripts "$SOURCE/scripts" --manifest-root "$SOURCE" --ddl "$DDL" --out "$OUT.tmp" \
