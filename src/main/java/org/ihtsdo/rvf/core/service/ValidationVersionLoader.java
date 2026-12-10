@@ -34,6 +34,9 @@ public class ValidationVersionLoader {
 	private static final String SNAPSHOT_TABLE = "%_s";
 	private static final String DELTA_TABLE = "%_d";
 	private static final String FULL_TABLE = "%_f";
+	// Concept file of a given release type, with or without the package type tag after the content type,
+	// e.g. sct2_Concept_Delta_INT_20260101.txt and sct2_ConceptEdition_Delta_INT_20260101.txt
+	private static final String CONCEPT_FILE_PATTERN = "x?(sct|rel)2_Concept(?:Edition|Extension|Derivative)?_[^_]*%s_.*\\.txt";
 
 	@Autowired
 	private ReleaseDataManager releaseDataManager;
@@ -148,12 +151,16 @@ public class ValidationVersionLoader {
 		logger.info("completed loading resource data for schema: {}", prospectiveVersion);
 	}
 
+	static boolean isConceptFile(String fileName, String releaseType) {
+		return fileName.matches(String.format(CONCEPT_FILE_PATTERN, releaseType));
+	}
+
 	private boolean rf2DeltaFileExists(File localProspectiveFile) throws ReleaseImportException {
 		File deltaDirectory = null;
 		try (FileInputStream fis = new FileInputStream(localProspectiveFile)){
 			deltaDirectory = new ReleaseImporter().unzipRelease(fis, ReleaseImporter.ImportType.DELTA);
 			try(Stream<Path> pathStream = Files.find(deltaDirectory.toPath(), 50,
-					(path, basicFileAttributes) -> path.toFile().getName().matches("x?(sct|rel)2_Concept_[^_]*Delta_.*.txt"))) {
+					(path, basicFileAttributes) -> isConceptFile(path.toFile().getName(), "Delta"))) {
 				if (pathStream.findFirst().isPresent()) {
 					return true;
 				}
@@ -174,7 +181,7 @@ public class ValidationVersionLoader {
 		try (FileInputStream fis = new FileInputStream(localProspectiveFile)) {
 			fullDirectory = new ReleaseImporter().unzipRelease(fis, ReleaseImporter.ImportType.FULL);
 			try(Stream<Path> pathStream = Files.find(fullDirectory.toPath(), 50,
-					(path, basicFileAttributes) -> path.toFile().getName().matches("x?(sct|rel)2_Concept_[^_]*Full_.*.txt"))) {
+					(path, basicFileAttributes) -> isConceptFile(path.toFile().getName(), "Full"))) {
 				if (pathStream.findFirst().isPresent()) {
 					return true;
 				}
