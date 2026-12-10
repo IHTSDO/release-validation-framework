@@ -30,6 +30,18 @@ its own reasons teaches nobody anything:
   * `search_path` is the prospective release, as the engine sets it, so
     unqualified table names resolve.
 
+TRAILING SPACES
+
+It also warns about an assertion that compares a computed string which can
+end in a space. MySQL's `utf8_bin` is PAD SPACE, so `'abc ' = 'abc'` is true
+there; DuckDB compares exactly, so it is false, and the two engines report
+different findings (VAL-570: 1,844 false positives from one assertion). This
+looks only at strings the assertion builds by cutting text in the middle -
+`replace`, `left`, a `substring` with a length, `substring_index` with a
+positive count - which the fix is to wrap in `rtrim()`. Raw-term comparisons
+are a separate, open gap (README, "Trailing spaces"). This is a warning, not a
+failure: the exit status does not count it.
+
     usage: pack_smoke.py <store.json>
 
 Exit status is the number of assertions that failed to execute, so a workflow
@@ -43,6 +55,8 @@ import pins
 pins.require()
 
 import duckdb
+import sqlglot
+from sqlglot import exp
 
 import rvfsql
 
@@ -72,6 +86,86 @@ def build_empty_release(con, store):
         for table, columns in store["tableColumns"].items():
             con.execute(f"CREATE TABLE IF NOT EXISTS {schema}.{table} ({columns})")
     con.execute("SET search_path='prospective'")
+
+
+_STRING_BUILDERS = (exp.Replace, exp.RegexpReplace, exp.Substring, exp.SubstringIndex,
+                    exp.Left, exp.Right, exp.DPipe, exp.Concat, exp.ConcatWs, exp.Pad)
+
+
+def _builds_string(e):
+    if isinstance(e, _STRING_BUILDERS):
+        return True
+    if isinstance(e, (exp.Lower, exp.Upper, exp.Paren, exp.Coalesce, exp.Trim)):
+        return any(_builds_string(c) for c in e.iter_expressions())
+    return False
+
+
+def _ends_clean(e):
+    """True if `e` cannot end in a space that its source column does not."""
+    if isinstance(e, exp.Trim):
+        return e.args.get("position") in (None, "BOTH", "TRAILING")
+    if isinstance(e, exp.Column):
+        return True
+    if isinstance(e, exp.Literal):
+        return not (e.is_string and e.this.endswith(" "))
+    if isinstance(e, (exp.Lower, exp.Upper, exp.Paren)):
+        return _ends_clean(e.this)
+    if isinstance(e, exp.Coalesce):
+        return all(_ends_clean(c) for c in e.iter_expressions())
+    if isinstance(e, exp.DPipe):
+        return _ends_clean(e.expression)
+    if isinstance(e, (exp.Concat, exp.ConcatWs)):
+        return bool(e.expressions) and _ends_clean(e.expressions[-1])
+    # A suffix of the source ends where the source ends.
+    if isinstance(e, exp.Substring) and e.args.get("length") is None:
+        return _ends_clean(e.this)
+    if isinstance(e, exp.Right):
+        return _ends_clean(e.this)
+    if isinstance(e, exp.SubstringIndex) and isinstance(e.args.get("count"), exp.Neg):
+        return _ends_clean(e.this)
+    return False
+
+
+def _may_end_in_space(e):
+    return _builds_string(e) and not _ends_clean(e)
+
+
+def trailing_space_comparisons(statements):
+    """Comparisons in one assertion whose result MySQL's PAD SPACE could change.
+
+    A computed column is tracked by name through the assertion's own tables,
+    which is how 19423070 compared it: built in one CREATE TABLE, compared in the
+    next.
+    """
+    trees = []
+    for statement in statements:
+        try:
+            trees.append(sqlglot.parse_one(statement, read="duckdb"))
+        except sqlglot.errors.ParseError:
+            continue
+    computed = {a.alias.lower() for t in trees for a in t.find_all(exp.Alias)
+                if _may_end_in_space(a.this)}
+    found = []
+    for tree in trees:
+        for comparison in tree.find_all(exp.EQ, exp.NEQ):
+            if any(_may_end_in_space(side)
+                   or (isinstance(side, exp.Column) and side.name.lower() in computed)
+                   for side in (comparison.this, comparison.expression)):
+                found.append(comparison.sql(dialect="duckdb"))
+    return list(dict.fromkeys(found))
+
+
+def warn_trailing_space_comparisons(store):
+    flagged = [(a["file"], uuid, found)
+               for uuid, a in sorted(store["assertions"].items())
+               if (found := trailing_space_comparisons(a["statements"]))]
+    for name, uuid, found in flagged:
+        print(f"WARNING: {name} ({uuid}) compares a computed string that may end in a "
+              f"space; MySQL ignores trailing spaces and DuckDB does not, so wrap it in "
+              f"rtrim()", file=sys.stderr)
+        for comparison in found:
+            print(f"        {comparison[:160]}", file=sys.stderr)
+    print(f"trailing-space comparisons: {len(flagged)} assertion(s) warned")
 
 
 def run(store_path):
@@ -140,6 +234,7 @@ def run(store_path):
         print(f"\nFAILED to execute {len(failures)}:", file=sys.stderr)
         for name, uuid, error in failures:
             print(f"    {name} ({uuid})\n        {error}", file=sys.stderr)
+    warn_trailing_space_comparisons(store)
     return len(failures)
 
 

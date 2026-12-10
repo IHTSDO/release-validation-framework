@@ -287,6 +287,8 @@ _DISPLAY_WIDTH_RE = re.compile(
 # comparison say `BINARY term` or `COLLATE utf8_bin`. DuckDB's VARCHAR comparison
 # is already byte-wise, so both are no-ops there. Leaving them in makes sqlglot
 # emit a BLOB cast, which then fails on any non-ASCII term.
+# utf8_bin is also PAD SPACE, which DuckDB does not emulate; pack_smoke.py warns
+# on comparisons that depend on it (README, "Trailing spaces").
 _BINARY_OP_RE = re.compile(r"(?<!as )\bbinary\s+(?=[\w`\"'])", re.I)
 _COLLATE_RE = re.compile(r"\bcollate\s+\w+", re.I)
 # DuckDB needs no secondary indexes; these statements have no equivalent.

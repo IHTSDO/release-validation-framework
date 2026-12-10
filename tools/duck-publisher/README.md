@@ -127,7 +127,7 @@ Then check the result:
 | check | proves |
 |---|---|
 | `verify_store.py` | the serialised store binds to exactly what the single-phase `prepare()` produces, for every assertion; `build-store.sh` runs it on every build |
-| `pack_smoke.py` | every assertion's statements execute against an empty release with the store's own `tableColumns` and `ports`; `build-store.sh` runs it on every build |
+| `pack_smoke.py` | every assertion's statements execute against an empty release with the store's own `tableColumns` and `ports`, and warns on comparisons that depend on MySQL ignoring trailing spaces (below); `build-store.sh` runs it on every build |
 | `precompile_parity.py` | `bind(precompile(sql)) == prepare(sql)` over the corpus and synthetic probes, for six run configurations; any divergence must fall in a documented class; `build-store.sh` runs it on every build |
 | `procedures_selftest.py` | the host-language ports of the stored procedures reproduce the MySQL bodies, including two deliberate, asserted deviations |
 
@@ -172,6 +172,43 @@ the digest covers is refused; an edit to a statement, a port or
 RVF's `BundledStoreTest` checks that the bundled store is internally consistent
 and records the corpus commit checked out beside the project, which is what
 the build published it from.
+
+## Trailing spaces
+
+MySQL's `utf8_bin` collation, which the RF2 term columns use, is PAD SPACE:
+`'abc ' = 'abc'` is true there. DuckDB compares strings exactly, so it is
+false. The publisher strips `COLLATE` and does not emulate PAD SPACE, so the
+engines can disagree in three places, each handled differently.
+
+**Computed strings: fix the assertion.** Assertions must not rely on trailing
+spaces being ignored in a comparison of a string they build. VAL-570's
+`19423070` stripped the semantic tag with `replace()`, left the space before
+it, and failed 1,844 FSNs on DuckDB only. A string is exposed when the
+assertion cuts a value in the middle: `replace`, `regexp_replace`, `left`, a
+`substring` with a length, `substring_index` with a positive count, or a
+concatenation ending in a space. Wrap it in `rtrim()`, which strips only
+spaces on both engines and changes nothing on MySQL. A suffix of a value
+(`right`, `substring` without a length, `substring_index` with a negative
+count) ends where the value ends, and is treated as safe.
+
+`pack_smoke.py` warns, on every build, about any `=` or `<>` that compares such
+a string, including through a column of a table the same assertion created.
+The warning names the assertion and the comparison; it does not fail the
+build. It does not look at `IN`, `GROUP BY`, `DISTINCT` or `UNION`.
+
+**Grouping on `term`: emulated at run time.** `DuckBinder` wraps every
+`alias.term` in `rtrim()` in a statement that groups by `term`, so duplicate
+checks group `'x '` with `'x  '` as MySQL does. It leaves alone statements that
+already call `rtrim(` and statements that group inside a derived table.
+
+**Raw-term joins and comparisons: not handled.** A join or `=` on raw `term`
+columns (21 statements in 19 assertions, per `DuckBinderTest`) gives different
+answers on the two engines when a release has a term ending in a space. Clean
+release data has none, but RVF exists to catch data that is not clean, and
+its regression fixture has five descriptions and two text definitions ending
+in a space. Regex rewriting broke three assertions, so this is left open; it
+needs the comparison sides rewritten from the parse tree, here in the
+publisher. Neither the warning above nor the binder covers it.
 
 ## Other corpora
 
