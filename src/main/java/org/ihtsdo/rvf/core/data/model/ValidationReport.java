@@ -2,12 +2,15 @@ package org.ihtsdo.rvf.core.data.model;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 public class ValidationReport {
 
 	private Long executionId;
 	private long timeTakenInSeconds;
+	private final Map<String, Long> stepTimeTakenInSeconds;
 	private String reportUrl;
 	private int totalTestsRun;
 	private int totalSkips;
@@ -36,6 +39,7 @@ public class ValidationReport {
 		assertionsWarning = new ArrayList<>();
 		assertionsSkipped = new ArrayList<>();
 		assertionsPassed = new ArrayList<>();
+		stepTimeTakenInSeconds = new LinkedHashMap<>();
 		totalTestsRun = 0;
 		totalSkips = 0;
 		totalWarnings = 0;
@@ -203,6 +207,18 @@ public class ValidationReport {
 
 	public void addTimeTaken(long seconds){
 		timeTakenInSeconds += seconds;
+	}
+
+	public Map<String, Long> getStepTimeTakenInSeconds() {
+		return stepTimeTakenInSeconds;
+	}
+
+	// Keyed by name(), as testType and reportSummary are: Gson writes enum map keys with toString(), which is camelCase.
+	public void setStepTimeTakenInSeconds(Map<TestType, Long> stepTimes) {
+		stepTimeTakenInSeconds.clear();
+		stepTimes.entrySet().stream()
+				.sorted(Map.Entry.comparingByKey())
+				.forEach(entry -> stepTimeTakenInSeconds.put(entry.getKey().name(), entry.getValue()));
 	}
 	
 	public void sortAssertionLists() {

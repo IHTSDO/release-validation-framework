@@ -31,6 +31,8 @@ public class ColumnPatternTester {
 	private static final String COLUMN_DATE_TEST_TYPE = "ColumnDateTest";
 	private static final String COLUMN_BOOLEAN_TEST_TYPE = "ColumnBooleanTest";
 	private static final String SCTID_PARTITION_TEST_TYPE = "SctIdPartitionTest";
+	// The release package type tags that the current file naming convention adds directly after the content type
+	private static final List<String> PACKAGE_TYPE_TAGS = List.of("Edition", "Extension", "Derivative");
 	public static final String COMPLIANT_FILENAME = "RF2 Compliant filename";
 
 	/**
@@ -124,7 +126,7 @@ public class ColumnPatternTester {
 		return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 	}
 
-	private enum Rf2CoreFileKind {
+	enum Rf2CoreFileKind {
 		CONCEPT, DESCRIPTION, TEXT_DEFINITION, RELATIONSHIP
 	}
 
@@ -315,7 +317,12 @@ public class ColumnPatternTester {
 		}
 	}
 
-	private static Rf2CoreFileKind detectCoreFileKind(String fileName) {
+	/**
+	 * @return the kind of core component file, from its content type, whichever file naming convention the name follows:
+	 * with or without the package type tag, e.g. {@code sct2_Concept_Delta_INT_20260101.txt} and
+	 * {@code sct2_ConceptEdition_Delta_INT_20270131.txt}; null for any other file
+	 */
+	static Rf2CoreFileKind detectCoreFileKind(String fileName) {
 		if (fileName == null) {
 			return null;
 		}
@@ -326,19 +333,26 @@ public class ColumnPatternTester {
 		if (!(n.startsWith("sct2_") || n.startsWith("rel2_"))) {
 			return null;
 		}
-		if (n.contains("_Concept_")) {
-			return Rf2CoreFileKind.CONCEPT;
+		final String[] elements = n.split("_");
+		if (elements.length < 3) {
+			return null;
 		}
-		if (n.contains("_Description_")) {
-			return Rf2CoreFileKind.DESCRIPTION;
+		return switch (withoutPackageTypeTag(elements[1])) {
+			case "Concept" -> Rf2CoreFileKind.CONCEPT;
+			case "Description" -> Rf2CoreFileKind.DESCRIPTION;
+			case "TextDefinition" -> Rf2CoreFileKind.TEXT_DEFINITION;
+			case "RelationshipConcreteValues", "StatedRelationship", "Relationship" -> Rf2CoreFileKind.RELATIONSHIP;
+			default -> null;
+		};
+	}
+
+	private static String withoutPackageTypeTag(String contentType) {
+		for (String tag : PACKAGE_TYPE_TAGS) {
+			if (contentType.length() > tag.length() && contentType.endsWith(tag)) {
+				return contentType.substring(0, contentType.length() - tag.length());
+			}
 		}
-		if (n.contains("_TextDefinition_")) {
-			return Rf2CoreFileKind.TEXT_DEFINITION;
-		}
-		if (n.contains("_RelationshipConcreteValues_") || n.contains("_StatedRelationship_") || n.contains("_Relationship_")) {
-			return Rf2CoreFileKind.RELATIONSHIP;
-		}
-		return null;
+		return contentType;
 	}
 
 	static boolean isNumericSctId(String value) {

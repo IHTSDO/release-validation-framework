@@ -1,6 +1,9 @@
 package org.ihtsdo.rvf.core.service.structure.validation;
 
 import org.apache.commons.io.FileUtils;
+import org.ihtsdo.otf.naming.NamingConvention;
+import org.ihtsdo.otf.naming.NamingConventions;
+import org.ihtsdo.otf.naming.PackageType;
 import org.ihtsdo.rvf.core.data.model.FailureDetail;
 import org.ihtsdo.rvf.core.data.model.TestRunItem;
 import org.ihtsdo.rvf.core.data.model.TestType;
@@ -17,6 +20,8 @@ import org.springframework.stereotype.Service;
 import jakarta.annotation.PostConstruct;
 import java.io.*;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -29,6 +34,13 @@ public class StructuralTestRunner {
 	private static final String FILE_SIZE_TEST_TYPE = "FileSizeTest";
 
     private static final String THE_FILE_TXT = "The file ";
+
+    // The content sub type split into its summary, release type and optional language code,
+    // e.g. "AssociationReference", "Snapshot" and "-en"
+    private static final Pattern CONTENT_SUB_TYPE = Pattern.compile("^(.*?)(Delta|Snapshot|Full)(-[A-Za-z-]+)?$");
+
+    // Content types whose files hold every language in the current naming convention, so carry no language code
+    private static final Set<String> NO_LANGUAGE_CODE_CONTENT_TYPES = Set.of("Description", "TextDefinition");
 	
 	protected String reportFolderLocation;
 	
@@ -128,6 +140,8 @@ public class StructuralTestRunner {
             return;
         }
 
+        Set<String> pairedProspective = new HashSet<>();
+        Set<String> pairedPrevious = new HashSet<>();
         for (Map.Entry<String, Long> prospective : prospectiveSizes.entrySet()) {
             String prospectiveFilename = prospective.getKey();
             for (Map.Entry<String, Long> previous : previousSizes.entrySet()) {
@@ -137,6 +151,8 @@ public class StructuralTestRunner {
                 // stop at the first match.
                 if (prospectiveFilename.substring(0, prospectiveFilename.lastIndexOf("_"))
                         .equals(previousFilename.substring(0, previousFilename.lastIndexOf("_")))) {
+                    pairedProspective.add(prospectiveFilename);
+                    pairedPrevious.add(previousFilename);
                     if (prospective.getValue() < previous.getValue()) {
                         testReport.addError("0-0", new Date(), prospectiveFilename, prospectivePath, "File Size", FILE_SIZE_TEST_TYPE, assertionText,
                                 THE_FILE_TXT + prospectiveFilename + " (" + (prospective.getValue() / 1024) + " KB) is less than previous release file " + previousFilename + " (" + (previous.getValue() / 1024) + " KB)",
@@ -146,6 +162,88 @@ public class StructuralTestRunner {
                 }
             }
         }
+        compareRenamedFileSizes(withoutKeys(prospectiveSizes, pairedProspective), withoutKeys(previousSizes, pairedPrevious),
+                prospectivePath, testReport, assertionText);
+    }
+
+    /**
+     * Pairs the files left over when the two releases use different naming conventions, e.g. the first release of a
+     * code system after it moves to the current convention, where {@code der2_cRefset_AssociationReferenceSnapshot_INT}
+     * becomes {@code der2_cRefsetEdition_AssociationSnapshot_INT}. Files are grouped by their name in the current
+     * convention and each group is compared by its total size, because the per-language Description and TextDefinition
+     * files of the legacy convention, e.g. {@code -en} and {@code -es}, become one file in the current convention.
+     */
+    private void compareRenamedFileSizes(Map<String, Long> prospectiveSizes, Map<String, Long> previousSizes,
+                                         String prospectivePath, StreamTestReport testReport, String assertionText) {
+        Map<String, List<String>> prospectiveGroups = groupByConventionNeutralName(prospectiveSizes.keySet());
+        Map<String, List<String>> previousGroups = groupByConventionNeutralName(previousSizes.keySet());
+        for (Map.Entry<String, List<String>> prospectiveGroup : prospectiveGroups.entrySet()) {
+            List<String> previousFilenames = previousGroups.get(prospectiveGroup.getKey());
+            if (previousFilenames == null) {
+                continue;
+            }
+            List<String> prospectiveFilenames = prospectiveGroup.getValue();
+            long prospectiveSize = totalSize(prospectiveSizes, prospectiveFilenames);
+            long previousSize = totalSize(previousSizes, previousFilenames);
+            if (prospectiveSize < previousSize) {
+                String prospectiveNames = String.join(", ", prospectiveFilenames);
+                String previousNames = String.join(", ", previousFilenames);
+                testReport.addError("0-0", new Date(), prospectiveNames, prospectivePath, "File Size", FILE_SIZE_TEST_TYPE, assertionText,
+                        THE_FILE_TXT + prospectiveNames + " (" + (prospectiveSize / 1024) + " KB) is less than previous release file " + previousNames + " (" + (previousSize / 1024) + " KB)",
+                        THE_FILE_TXT + prospectiveNames + " must be equal to or greater in size than previous release file " + previousNames, null);
+            }
+        }
+    }
+
+    private static Map<String, List<String>> groupByConventionNeutralName(Collection<String> filenames) {
+        Map<String, List<String>> groups = new LinkedHashMap<>();
+        filenames.forEach(filename -> groups.computeIfAbsent(conventionNeutralName(filename), key -> new ArrayList<>()).add(filename));
+        return groups;
+    }
+
+    private static Map<String, Long> withoutKeys(Map<String, Long> sizes, Set<String> keys) {
+        Map<String, Long> remaining = new LinkedHashMap<>(sizes);
+        remaining.keySet().removeAll(keys);
+        return remaining;
+    }
+
+    private static long totalSize(Map<String, Long> sizes, List<String> filenames) {
+        return filenames.stream().mapToLong(sizes::get).sum();
+    }
+
+    /**
+     * The file name without its date, as it would be named in the current naming convention but without the package
+     * type tag, so that the same file pairs across conventions: {@code sct2_Concept_Snapshot_INT} and
+     * {@code sct2_ConceptEdition_Snapshot_INT} both give {@code sct2_Concept_Snapshot_INT};
+     * {@code der2_cRefset_AssociationReferenceSnapshot_INT} gives {@code der2_cRefset_AssociationSnapshot_INT};
+     * {@code der2_Refset_SimpleRefsetSnapshot_INT} gives {@code der2_Refset_SimpleSnapshot_INT}; and
+     * {@code sct2_Description_Snapshot-en_INT} gives {@code sct2_Description_Snapshot_INT}, while Language refsets keep
+     * their language code. A name that does not have the four RF2 name elements before the date is returned unchanged.
+     */
+    static String conventionNeutralName(String filename) {
+        String base = filename.substring(0, filename.lastIndexOf("_"));
+        String[] elements = base.split("_");
+        if (elements.length != 4) {
+            return base;
+        }
+        String contentType = withoutPackageTypeTag(elements[1]);
+        Matcher subType = CONTENT_SUB_TYPE.matcher(elements[2]);
+        if (!subType.matches()) {
+            return String.join("_", elements[0], contentType, elements[2], elements[3]);
+        }
+        String summary = NamingConventions.convertContentSubTypeSummary(subType.group(1), NamingConvention.CURRENT);
+        String languageCode = subType.group(3) == null || NO_LANGUAGE_CODE_CONTENT_TYPES.contains(contentType) ? "" : subType.group(3);
+        return String.join("_", elements[0], contentType, summary + subType.group(2) + languageCode, elements[3]);
+    }
+
+    private static String withoutPackageTypeTag(String contentType) {
+        for (PackageType packageType : PackageType.values()) {
+            String tag = packageType.getTag();
+            if (contentType.endsWith(tag) && contentType.length() > tag.length()) {
+                return contentType.substring(0, contentType.length() - tag.length());
+            }
+        }
+        return contentType;
     }
 
     /**

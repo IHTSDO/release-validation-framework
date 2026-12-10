@@ -115,6 +115,67 @@ class RF2FileTableMapperTest {
 		"relationship_d"
 	};
 	
+	// The same files named in the current naming convention: with a package type tag after the content type, and
+	// with the renamed Association (was AssociationReference) and Simple (was SimpleRefset) refsets
+	private static final String[] CURRENT_CONVENTION_DELTA_FILES = {
+			"der2_cRefsetEdition_AssociationDelta_INT_20270131.txt",
+			"der2_cRefsetEdition_AttributeValueDelta_INT_20270131.txt",
+			"der2_RefsetEdition_SimpleDelta_INT_20270131.txt",
+			"der2_cRefsetEdition_LanguageDelta-en_INT_20270131.txt",
+			"der2_iisssccRefsetEdition_ExtendedMapDelta_INT_20270131.txt",
+			"der2_iissscRefsetEdition_ComplexMapDelta_INT_20270131.txt",
+			"der2_sRefsetEdition_SimpleMapDelta_INT_20270131.txt",
+			"sct2_ConceptEdition_Delta_INT_20270131.txt",
+			"sct2_DescriptionEdition_Delta_INT_20270131.txt",
+			"sct2_RelationshipEdition_Delta_INT_20270131.txt",
+			"sct2_StatedRelationshipEdition_Delta_INT_20270131.txt",
+			"sct2_TextDefinitionEdition_Delta_INT_20270131.txt",
+			"xder2_sscccRefsetEdition_ExpressionAssociationDelta_INT_20270131.txt",
+			"xder2_scccRefsetEdition_MapCorrelationOriginDelta_INT_20270131.txt"
+	};
+
+	private static final String[] CURRENT_CONVENTION_EXTENSION_DELTA_FILES = {
+			"der2_cRefsetExtension_AssociationDelta_BE1000172_20270315.txt",
+			"der2_RefsetExtension_SimpleDelta_BE1000172_20270315.txt",
+			"der2_RefsetDerivative_NonHumanSimpleDelta_INT_20270315.txt",
+			"sct2_RelationshipConcreteValuesExtension_Delta_BE1000172_20270315.txt",
+			"der2_cRefsetDerivative_MRCMModuleScopeDelta_INT_20270315.txt",
+			"sct2_sRefsetExtension_OWLExpressionDelta_BE1000172_20270315.txt"
+	};
+
+	private static final String[] CURRENT_CONVENTION_EXTENSION_EXPECTED_DELTA = {
+			"associationrefset_d",
+			"simplerefset_d",
+			"simplerefset_d",
+			"relationship_concrete_values_d",
+			"mrcmmodulescoperefset_d",
+			"owlexpressionrefset_d"
+	};
+
+	@Test
+	void testCurrentNamingConventionDeltaFiles() {
+		assertEquals(CURRENT_CONVENTION_DELTA_FILES.length, INT_EXPECTED_DELTA.length);
+		int i = 0;
+		for (final String fileName : CURRENT_CONVENTION_DELTA_FILES) {
+			assertEquals(INT_EXPECTED_DELTA[i++], RF2FileTableMapper.getLegacyTableName(fileName), fileName);
+		}
+		i = 0;
+		for (final String fileName : CURRENT_CONVENTION_EXTENSION_DELTA_FILES) {
+			assertEquals(CURRENT_CONVENTION_EXTENSION_EXPECTED_DELTA[i++], RF2FileTableMapper.getLegacyTableName(fileName), fileName);
+		}
+	}
+
+	@Test
+	void testCurrentNamingConventionSnapshotAndFullFiles() {
+		testSnapshot(CURRENT_CONVENTION_DELTA_FILES, INT_EXPECTED_DELTA);
+		testFull(CURRENT_CONVENTION_DELTA_FILES, INT_EXPECTED_DELTA);
+	}
+
+	@Test
+	void testUnknownPackageTypeTagIsNotMapped() {
+		assertEquals(null, RF2FileTableMapper.getLegacyTableName("sct2_ConceptPackage_Delta_INT_20270131.txt"));
+	}
+
 	@Test
 	void testInternationalDeltaFiles() {
 		int i = 0;
