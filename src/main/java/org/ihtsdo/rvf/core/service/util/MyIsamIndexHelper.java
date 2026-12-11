@@ -25,6 +25,7 @@ public final class MyIsamIndexHelper {
 	private static final int MAX_CONCURRENT_INDEX_REBUILDS = 2;
 	private static final Semaphore INDEX_REBUILDS = new Semaphore(MAX_CONCURRENT_INDEX_REBUILDS, true);
 	private static final String INCORRECT_KEY_FILE = "Incorrect key file";
+	private static final String MARKED_AS_CRASHED = "is marked as crashed";
 
 	private MyIsamIndexHelper() {
 	}
@@ -61,22 +62,69 @@ public final class MyIsamIndexHelper {
 		}
 	}
 
+	/**
+	 * Makes a table whose data and key files were copied in from a binary archive usable with
+	 * the table definition the schema was created with.
+	 * <p>
+	 * The key file records the indexes the table had when the archive was made. When the
+	 * table definition has gained or lost an index since then, MySQL refuses to open the table
+	 * with "Incorrect key file", and a plain {@code REPAIR TABLE} cannot help because it trusts
+	 * the key file header. {@code REPAIR TABLE ... USE_FRM} instead recreates the key file from
+	 * the data dictionary and rebuilds every index from the data file, which is safe as long as
+	 * the columns are unchanged.
+	 *
+	 * @return {@code true} if the key file had to be rebuilt, {@code false} if the table opened as it was
+	 * @throws SQLException if the table cannot be opened for another reason, or the rebuild does not succeed
+	 * @throws InterruptedException if interrupted while waiting for a rebuild slot
+	 */
+	public static boolean rebuildKeyFileIfIncompatible(Statement statement, String tableName) throws SQLException, InterruptedException {
+		try (ResultSet ignored = statement.executeQuery("SELECT 1 FROM " + tableName + " LIMIT 1")) {
+			return false;
+		} catch (SQLException e) {
+			// An archive made while a table was open holds files that MySQL reports as crashed
+			if (!isIncorrectKeyFile(e) && !hasMessage(e, MARKED_AS_CRASHED)) {
+				throw e;
+			}
+			LOGGER.warn("Key file for {} cannot be used with the table definition ({}). Rebuilding it from the definition.", tableName, e.getMessage());
+		}
+		try {
+			INDEX_REBUILDS.acquire();
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw e;
+		}
+		try {
+			repairTable(statement, tableName, " USE_FRM");
+			return true;
+		} finally {
+			INDEX_REBUILDS.release();
+		}
+	}
+
 	private static void repairTable(Statement statement, String tableName) throws SQLException {
-		try (ResultSet result = statement.executeQuery("REPAIR TABLE " + tableName)) {
+		repairTable(statement, tableName, "");
+	}
+
+	private static void repairTable(Statement statement, String tableName, String option) throws SQLException {
+		try (ResultSet result = statement.executeQuery("REPAIR TABLE " + tableName + option)) {
 			String status = null;
 			while (result.next()) {
 				status = result.getString("Msg_text");
 			}
 			if (!"OK".equalsIgnoreCase(status)) {
-				throw new SQLException("REPAIR TABLE " + tableName + " failed: " + status);
+				throw new SQLException("REPAIR TABLE " + tableName + option + " failed: " + status);
 			}
 		}
 	}
 
 	private static boolean isIncorrectKeyFile(SQLException exception) {
+		return hasMessage(exception, INCORRECT_KEY_FILE);
+	}
+
+	private static boolean hasMessage(SQLException exception, String text) {
 		while (exception != null) {
 			String message = exception.getMessage();
-			if (message != null && message.contains(INCORRECT_KEY_FILE)) {
+			if (message != null && message.contains(text)) {
 				return true;
 			}
 			exception = exception.getNextException();

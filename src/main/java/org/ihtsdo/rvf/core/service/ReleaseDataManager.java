@@ -46,6 +46,7 @@ public class ReleaseDataManager {
 	public static final String RVF_DB_PREFIX = "rvf_";
 	private static final String VERSION_NOT_FOUND = "version not found in RVF database ";
 	private static final String ZIP_FILE_EXTENSION = ".zip";
+	private static final String SDI_FILE_EXTENSION = ".sdi";
 	public static final String RECEIVING_RELEASE_DATA_INFO_MSG = "Receiving release data - {}";
 	public static final String RELEASE_FILE_COPIED_TO_INFO_MSG = "Release file copied to : {}";
 	public static final String COPY_RELEASE_FILE_WARNING_MSG = "Error copying release file to {}. Nested exception is : \n";
@@ -121,14 +122,31 @@ public class ReleaseDataManager {
 
 	public void dropSchema(String schemaName) throws BusinessServiceException{
 		logger.info("Dropping schema {}", schemaName);
-		//clean database
+		try {
+			executeDropSchema(schemaName);
+		} catch (SQLException e) {
+			File schemaDir = mysqlDataDir != null ? new File(mysqlDataDir, schemaName) : null;
+			if (e.getMessage() == null || !e.getMessage().contains("rmdir") || schemaDir == null || !schemaDir.isDirectory()) {
+				throw new BusinessServiceException("Failed to drop schema " + schemaName, e);
+			}
+			// MySQL has dropped every table it knows about but cannot remove the folder because other files are left in it,
+			// typically .sdi files that a binary archive restore brought back under table ids that no longer exist
+			logger.warn("Files unknown to MySQL were left in {}. Removing them and dropping schema {} again.", schemaDir.getPath(), schemaName);
+			try {
+				FileUtils.cleanDirectory(schemaDir);
+				executeDropSchema(schemaName);
+			} catch (IOException | SQLException retryFailure) {
+				e.addSuppressed(retryFailure);
+				throw new BusinessServiceException("Failed to drop schema " + schemaName, e);
+			}
+		}
+		schemaNames.remove(schemaName);
+	}
+
+	private void executeDropSchema(String schemaName) throws SQLException {
 		try (Connection connection = dataSource.getConnection();
 			 Statement statement = connection.createStatement()) {
-			String dropStr = "drop database if exists " + schemaName + ";";
-			statement.execute(dropStr);
-			schemaNames.remove(schemaName);
-		} catch (SQLException e) {
-			throw new BusinessServiceException("Failed to drop schema " + schemaName, e);
+			statement.execute("drop database if exists " + schemaName + ";");
 		}
 	}
 	
@@ -528,11 +546,10 @@ public class ReleaseDataManager {
 		String schemaName = version.startsWith(RVF_DB_PREFIX) ? version : RVF_DB_PREFIX + version;
 		logger.info("Creating db schema {}", schemaName);
 		//clean and create database
+		dropSchema(schemaName);
 		try (Connection connection = dataSource.getConnection();
 			 Statement statement = connection.createStatement()) {
-			String dropStr = "drop database if exists " + schemaName + ";";
 			String createDbStr = "create database if not exists "+ schemaName + ";";
-			statement.execute(dropStr);
 			statement.execute(createDbStr);
 		} catch (SQLException e) {
 			throw new BusinessServiceException("Failed to create schema " + schemaName, e);
@@ -632,9 +649,16 @@ public class ReleaseDataManager {
 			createSchema(schemaName);
 			// Restore data from binary archive
 			File outputDir = new File(mysqlDataDir, schemaName);
+			Set<String> currentSdiFiles = listSdiFiles(outputDir);
 			logger.info("Extracting mysql binary files from {} to {}", outputFile.getPath(), outputDir.getPath());
 			ZipFileUtils.extractFilesFromZipToOneFolder(outputFile, outputDir.getAbsolutePath());
+			removeArchivedSdiFiles(outputDir, currentSdiFiles);
 			logger.info("Mysql binary files are restored successfully in {}",  outputDir.getPath());
+			if (!matchKeyFilesToTableDefinitions(schemaName)) {
+				// Leave nothing half-usable behind: the caller then loads the release from its package instead
+				dropSchema(schemaName);
+				return false;
+			}
 			fetchRvfSchemasFromDb();
 			return true;
 		} finally {
@@ -642,6 +666,70 @@ public class ReleaseDataManager {
 				FileUtils.deleteQuietly(outputFile);
 			}
 		}
+	}
+
+	private static Set<String> listSdiFiles(File schemaDir) {
+		String[] names = schemaDir.list((dir, name) -> name.endsWith(SDI_FILE_EXTENSION));
+		return names == null ? new HashSet<>() : new HashSet<>(Arrays.asList(names));
+	}
+
+	/**
+	 * MySQL 8 names each MyISAM table's .sdi file after the table's internal id, which changes every
+	 * time the table is created. The .sdi files in an archive therefore belong to tables that no longer
+	 * exist; MySQL does not know about them and cannot drop the schema while they are in its folder.
+	 */
+	private void removeArchivedSdiFiles(File schemaDir, Set<String> currentSdiFiles) {
+		for (String name : listSdiFiles(schemaDir)) {
+			if (!currentSdiFiles.contains(name) && !new File(schemaDir, name).delete()) {
+				logger.warn("Could not remove {} restored from the binary archive", new File(schemaDir, name).getPath());
+			}
+		}
+	}
+
+	/**
+	 * Makes the tables restored from a binary archive usable with the table definitions the
+	 * schema was just created with. An archive made before an index was added to or removed
+	 * from create-tables-mysql.sql holds key files with the old indexes, and MySQL refuses to
+	 * open those tables with "Incorrect key file" until their key files are rebuilt.
+	 *
+	 * @return {@code false} if a table could not be made usable
+	 */
+	private boolean matchKeyFilesToTableDefinitions(String schemaName) {
+		List<String> rebuiltTables = new ArrayList<>();
+		try (Connection connection = rvfDynamicDataSource.getConnection(schemaName);
+			 Statement statement = connection.createStatement()) {
+			List<String> tableNames = new ArrayList<>();
+			try (PreparedStatement ps = connection.prepareStatement("select table_name from information_schema.tables where table_schema = ? and engine = 'MyISAM'")) {
+				ps.setString(1, schemaName);
+				try (ResultSet resultSet = ps.executeQuery()) {
+					while (resultSet.next()) {
+						tableNames.add(resultSet.getString(1));
+					}
+				}
+			}
+			if (tableNames.isEmpty()) {
+				return true;
+			}
+			// The tables were opened while the schema was created; make MySQL reopen them from the restored files
+			statement.execute("FLUSH TABLES " + String.join(", ", tableNames));
+			for (String tableName : tableNames) {
+				if (MyIsamIndexHelper.rebuildKeyFileIfIncompatible(statement, tableName)) {
+					rebuiltTables.add(tableName);
+				}
+			}
+		} catch (SQLException e) {
+			logger.error("Tables restored from the binary archive of {} cannot be used with the current table definitions.", schemaName, e);
+			return false;
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			logger.error("Interrupted while rebuilding key files restored from the binary archive of {}", schemaName, e);
+			return false;
+		}
+		if (!rebuiltTables.isEmpty()) {
+			logger.warn("The binary archive of {} was made with older table definitions. Rebuilt the key files of {}. "
+					+ "Delete the archive to have it regenerated with the current definitions.", schemaName, rebuiltTables);
+		}
+		return true;
 	}
 
 	public void uploadPublishedReleaseFromStore(List<File> localReleaseFiles, String releaseFilename, String schemaName, List<String> excludedRF2Files) throws BusinessServiceException, FileNotFoundException {
