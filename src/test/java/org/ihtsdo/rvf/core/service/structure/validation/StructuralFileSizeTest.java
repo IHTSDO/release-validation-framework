@@ -224,8 +224,11 @@ class StructuralFileSizeTest {
 		assertEquals("der2_cRefset_AssociationSnapshot_INT", StructuralTestRunner.conventionNeutralName("der2_cRefsetEdition_AssociationSnapshot_INT_20270131.txt"));
 		assertEquals("der2_Refset_SimpleSnapshot_BE1000172", StructuralTestRunner.conventionNeutralName("der2_Refset_SimpleRefsetSnapshot_BE1000172_20260315.txt"));
 		assertEquals("der2_Refset_SimpleSnapshot_BE1000172", StructuralTestRunner.conventionNeutralName("der2_RefsetExtension_SimpleSnapshot_BE1000172_20270315.txt"));
-		assertEquals("sct2_Description_Snapshot_INT", StructuralTestRunner.conventionNeutralName("sct2_Description_Snapshot-en_INT_20260101.txt"));
-		assertEquals("sct2_TextDefinition_Snapshot_INT", StructuralTestRunner.conventionNeutralName("sct2_TextDefinitionEdition_Snapshot_INT_20270131.txt"));
+		assertEquals("sct2_Description_Snapshot-en_INT", StructuralTestRunner.conventionNeutralName("sct2_Description_Snapshot-en_INT_20260101.txt"));
+		assertEquals("sct2_Description_Snapshot-en_INT", StructuralTestRunner.conventionNeutralName("sct2_DescriptionEdition_Snapshot-en_INT_20270131.txt"));
+		assertEquals("sct2_Description_Snapshot-de_CH1000195", StructuralTestRunner.conventionNeutralName("sct2_Description_Snapshot-de-ch_CH1000195_20260607.txt"));
+		assertEquals("sct2_TextDefinition_Snapshot-en_INT", StructuralTestRunner.conventionNeutralName("sct2_TextDefinitionEdition_Snapshot-en-GB_INT_20270131.txt"));
+		assertEquals("der2_cRefset_LanguageSnapshot-nl-be-gp_BE1000172", StructuralTestRunner.conventionNeutralName("der2_cRefsetExtension_LanguageSnapshot-nl-be-gp_BE1000172_20270915.txt"));
 		assertEquals("der2_cRefset_LanguageSnapshot-en_INT", StructuralTestRunner.conventionNeutralName("der2_cRefsetEdition_LanguageSnapshot-en_INT_20270131.txt"));
 		assertEquals("der2_sscccRefset_ExpressionAssociationSnapshot_INT", StructuralTestRunner.conventionNeutralName("der2_sscccRefsetEdition_ExpressionAssociationSnapshot_INT_20270131.txt"),
 				"refset types that merely end in Association keep their name");
@@ -252,21 +255,21 @@ class StructuralFileSizeTest {
 	}
 
 	@Test
-	void perLanguageDescriptionFilesAreComparedWithTheSingleCurrentFileByTotalSize(@TempDir Path dir) throws Exception {
+	void eachLanguageIsComparedOnItsOwnWhenTheCodeSystemMovesToTheCurrentConvention(@TempDir Path dir) throws Exception {
 		Path previous = zip(dir, "previous.zip", Map.of(
-				"Snapshot/sct2_Description_Snapshot-en_INT_20260101.txt", 3000,
-				"Snapshot/sct2_Description_Snapshot-es_INT_20260101.txt", 2000,
-				"Snapshot/der2_cRefset_LanguageSnapshot-en_INT_20260101.txt", 1000));
-		Path smallerThanAllLanguages = zip(dir, "smaller.zip", Map.of(
-				"Snapshot/sct2_DescriptionEdition_Snapshot_INT_20270131.txt", 4000,
-				"Snapshot/der2_cRefsetEdition_LanguageSnapshot-en_INT_20270131.txt", 1000));
-		Path allLanguages = zip(dir, "all.zip", Map.of(
-				"Snapshot/sct2_DescriptionEdition_Snapshot_INT_20270131.txt", 5000,
-				"Snapshot/der2_cRefsetEdition_LanguageSnapshot-en_INT_20270131.txt", 1000));
+				"Snapshot/sct2_Description_Snapshot-de-ch_CH1000195_20260607.txt", 1000,
+				"Snapshot/sct2_Description_Snapshot-de-li_CH1000195_20260607.txt", 100,
+				"Snapshot/sct2_Description_Snapshot-fr_CH1000195_20260607.txt", 800));
+		Path deShrunkFrGrown = zip(dir, "shrunk.zip", Map.of(
+				"Snapshot/sct2_DescriptionExtension_Snapshot-de_CH1000195_20261207.txt", 1050,
+				"Snapshot/sct2_DescriptionExtension_Snapshot-fr_CH1000195_20261207.txt", 900));
+		Path same = zip(dir, "same.zip", Map.of(
+				"Snapshot/sct2_DescriptionExtension_Snapshot-de_CH1000195_20261207.txt", 1100,
+				"Snapshot/sct2_DescriptionExtension_Snapshot-fr_CH1000195_20261207.txt", 800));
 
-		assertEquals(1, sizeErrors(smallerThanAllLanguages, previous),
-				"the one current Description file holds every language, so it must be at least the legacy files together");
-		assertEquals(0, sizeErrors(allLanguages, previous));
+		assertEquals(1, sizeErrors(deShrunkFrGrown, previous),
+				"the -de file holds every German dialect, so it must be at least the legacy dialect files together");
+		assertEquals(0, sizeErrors(same, previous));
 	}
 
 	@Test
@@ -285,9 +288,9 @@ class StructuralFileSizeTest {
 	@Test
 	void currentConventionFilesPairOneToOne(@TempDir Path dir) throws Exception {
 		Path previous = zip(dir, "previous.zip", Map.of(
-				"Snapshot/sct2_DescriptionEdition_Snapshot_INT_20270131.txt", 5000));
+				"Snapshot/sct2_DescriptionEdition_Snapshot-en_INT_20270131.txt", 5000));
 		Path prospective = zip(dir, "prospective.zip", Map.of(
-				"Snapshot/sct2_DescriptionEdition_Snapshot_INT_20270228.txt", 4000));
+				"Snapshot/sct2_DescriptionEdition_Snapshot-en_INT_20270228.txt", 4000));
 
 		assertEquals(1, sizeErrors(prospective, previous));
 	}

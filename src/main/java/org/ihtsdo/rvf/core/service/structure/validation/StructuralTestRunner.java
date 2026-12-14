@@ -39,8 +39,9 @@ public class StructuralTestRunner {
     // e.g. "AssociationReference", "Snapshot" and "-en"
     private static final Pattern CONTENT_SUB_TYPE = Pattern.compile("^(.*?)(Delta|Snapshot|Full)(-[A-Za-z-]+)?$");
 
-    // Content types whose files hold every language in the current naming convention, so carry no language code
-    private static final Set<String> NO_LANGUAGE_CODE_CONTENT_TYPES = Set.of("Description", "TextDefinition");
+    // Content types whose files carry a language code but no dialect code in the current naming convention, so a
+    // legacy dialect file, e.g. "-de-ch", pairs with the file of its language, e.g. "-de"
+    private static final Set<String> NO_DIALECT_CODE_CONTENT_TYPES = Set.of("Description", "TextDefinition");
 	
 	protected String reportFolderLocation;
 	
@@ -216,9 +217,10 @@ public class StructuralTestRunner {
      * type tag, so that the same file pairs across conventions: {@code sct2_Concept_Snapshot_INT} and
      * {@code sct2_ConceptEdition_Snapshot_INT} both give {@code sct2_Concept_Snapshot_INT};
      * {@code der2_cRefset_AssociationReferenceSnapshot_INT} gives {@code der2_cRefset_AssociationSnapshot_INT};
-     * {@code der2_Refset_SimpleRefsetSnapshot_INT} gives {@code der2_Refset_SimpleSnapshot_INT}; and
-     * {@code sct2_Description_Snapshot-en_INT} gives {@code sct2_Description_Snapshot_INT}, while Language refsets keep
-     * their language code. A name that does not have the four RF2 name elements before the date is returned unchanged.
+     * {@code der2_Refset_SimpleRefsetSnapshot_INT} gives {@code der2_Refset_SimpleSnapshot_INT}. Description and
+     * TextDefinition files keep their language code without any dialect, e.g. {@code sct2_Description_Snapshot-de-ch_CH1000195}
+     * gives {@code sct2_Description_Snapshot-de_CH1000195}, while Language refsets keep their language or dialect code.
+     * A name that does not have the four RF2 name elements before the date is returned unchanged.
      */
     static String conventionNeutralName(String filename) {
         String base = filename.substring(0, filename.lastIndexOf("_"));
@@ -232,7 +234,10 @@ public class StructuralTestRunner {
             return String.join("_", elements[0], contentType, elements[2], elements[3]);
         }
         String summary = NamingConventions.convertContentSubTypeSummary(subType.group(1), NamingConvention.CURRENT);
-        String languageCode = subType.group(3) == null || NO_LANGUAGE_CODE_CONTENT_TYPES.contains(contentType) ? "" : subType.group(3);
+        String languageCode = subType.group(3) == null ? "" : subType.group(3);
+        if (NO_DIALECT_CODE_CONTENT_TYPES.contains(contentType) && languageCode.indexOf('-', 1) > 0) {
+            languageCode = languageCode.substring(0, languageCode.indexOf('-', 1));
+        }
         return String.join("_", elements[0], contentType, summary + subType.group(2) + languageCode, elements[3]);
     }
 
