@@ -12,6 +12,7 @@ import org.ihtsdo.otf.rest.exception.BusinessServiceException;
 import org.ihtsdo.otf.utils.ZipFileUtils;
 import org.ihtsdo.rvf.config.ConditionalOnMysqlEngine;
 import org.ihtsdo.rvf.core.service.config.MysqlExecutionConfig;
+import org.ihtsdo.rvf.core.service.config.ReleasePackageZipLimits;
 import org.ihtsdo.rvf.core.service.config.Rf2FilenameEditionConfig;
 import org.ihtsdo.rvf.core.service.config.ValidationMysqlBinaryStorageConfig;
 import org.ihtsdo.rvf.core.service.util.MyIsamIndexHelper;
@@ -222,6 +223,10 @@ public class ReleaseDataManager {
 		return result;
 	}
 	
+	/**
+	 * Unzips the packages with no limits. Published releases are trusted, and the prospective package was checked
+	 * against the zip limits when it was downloaded for the validation (see ReleaseAcquisitionService).
+	 */
 	public String loadSnomedData(final String versionName, List<String> rf2FilesLoaded, List<String> excludedRF2Files, final File... zipDataFile) throws BusinessServiceException {
 		File outputFolder = null;
 		final String createdSchemaName = versionName.startsWith(RVF_DB_PREFIX) ? versionName : RVF_DB_PREFIX + versionName;
@@ -239,7 +244,7 @@ public class ReleaseDataManager {
 			}
 			// extract SNOMED CT content from zip file
 			for (final File zipFile : zipDataFile) {
-				ZipFileUtils.extractFilesFromZipToOneFolder(zipFile, outputFolder.getAbsolutePath());
+				ZipFileUtils.extractFilesFromZipToOneFolder(zipFile, outputFolder.getAbsolutePath(), ReleasePackageZipLimits.NONE);
 			}
 			createSchema(createdSchemaName);
 			loadReleaseFilesToDB(outputFolder, rvfDynamicDataSource, rf2FilesLoaded, createdSchemaName, excludedRF2Files);
@@ -621,11 +626,15 @@ public class ReleaseDataManager {
 		try {
 			ZipFileUtils.zip(binaryFile.getAbsolutePath(), archiveFile.getAbsolutePath());
 			logger.info("Mysql binary archive file is created {}", archiveFile.getPath());
-			ResourceManager resourceManager = new ResourceManager(mysqlBinaryStorageConfig, cloudResourceLoader);
-			resourceManager.writeResource(archiveFile.getName(), new FileInputStream(archiveFile));
-			logger.info("Mysql binary archive file {} is loaded to {}", archiveFile.getName(), mysqlBinaryStorageConfig);
 		} catch (IOException e) {
 			throw new BusinessServiceException("Failed to zip binary file " + binaryFile.getAbsolutePath(), e);
+		}
+		try (InputStream archiveInput = new FileInputStream(archiveFile)) {
+			ResourceManager resourceManager = new ResourceManager(mysqlBinaryStorageConfig, cloudResourceLoader);
+			resourceManager.writeResource(archiveFile.getName(), archiveInput);
+			logger.info("Mysql binary archive file {} is loaded to {}", archiveFile.getName(), mysqlBinaryStorageConfig);
+		} catch (IOException e) {
+			throw new BusinessServiceException("Failed to upload mysql binary archive " + archiveFile.getAbsolutePath(), e);
 		}
 		return archiveFile.getName();
 	}
@@ -645,27 +654,43 @@ public class ReleaseDataManager {
 				logger.error("Failed to download {} via {}", archiveFileName, mysqlBinaryStorageConfig);
 				return false;
 			}
-			// In mysql 8 you must create database schema and tables as restoring binary files alone doesn't create schema and tables
-			createSchema(schemaName);
-			// Restore data from binary archive
-			File outputDir = new File(mysqlDataDir, schemaName);
-			Set<String> currentSdiFiles = listSdiFiles(outputDir);
-			logger.info("Extracting mysql binary files from {} to {}", outputFile.getPath(), outputDir.getPath());
-			ZipFileUtils.extractFilesFromZipToOneFolder(outputFile, outputDir.getAbsolutePath());
-			removeArchivedSdiFiles(outputDir, currentSdiFiles);
-			logger.info("Mysql binary files are restored successfully in {}",  outputDir.getPath());
-			if (!matchKeyFilesToTableDefinitions(schemaName)) {
-				// Leave nothing half-usable behind: the caller then loads the release from its package instead
-				dropSchema(schemaName);
+			try {
+				return restoreSchemaFromArchive(schemaName, outputFile);
+			} catch (IOException | BusinessServiceException | RuntimeException e) {
+				// Never leave an empty or partial schema behind: it would be treated as a loaded release on later runs
+				logger.error("Failed to restore {} from mysql binary archive {}. The release will be loaded from its package instead.", schemaName, archiveFileName, e);
+				try {
+					dropSchema(schemaName);
+				} catch (BusinessServiceException dropFailure) {
+					dropFailure.addSuppressed(e);
+					throw dropFailure;
+				}
 				return false;
 			}
-			fetchRvfSchemasFromDb();
-			return true;
 		} finally {
 			if (outputFile != null) {
 				FileUtils.deleteQuietly(outputFile);
 			}
 		}
+	}
+
+	private boolean restoreSchemaFromArchive(String schemaName, File archiveFile) throws IOException, BusinessServiceException {
+		// In mysql 8 you must create database schema and tables as restoring binary files alone doesn't create schema and tables
+		createSchema(schemaName);
+		File outputDir = new File(mysqlDataDir, schemaName);
+		Set<String> currentSdiFiles = listSdiFiles(outputDir);
+		logger.info("Extracting mysql binary files from {} to {}", archiveFile.getPath(), outputDir.getPath());
+		// Archives are made by RVF from published releases, so they are trusted
+		ZipFileUtils.extractFilesFromZipToOneFolder(archiveFile, outputDir.getAbsolutePath(), ReleasePackageZipLimits.NONE);
+		removeArchivedSdiFiles(outputDir, currentSdiFiles);
+		logger.info("Mysql binary files are restored successfully in {}",  outputDir.getPath());
+		if (!matchKeyFilesToTableDefinitions(schemaName)) {
+			// Leave nothing half-usable behind: the caller then loads the release from its package instead
+			dropSchema(schemaName);
+			return false;
+		}
+		fetchRvfSchemasFromDb();
+		return true;
 	}
 
 	private static Set<String> listSdiFiles(File schemaDir) {

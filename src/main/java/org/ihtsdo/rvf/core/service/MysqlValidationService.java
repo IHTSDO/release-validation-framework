@@ -78,7 +78,7 @@ public class MysqlValidationService implements SqlAssertionValidationService {
 		String lastItemLoadAttempted = "Item Unknown";
 		try {
 			// prepare release data for testing
-			lastItemLoadAttempted = "Previous Release - " + executionConfig.getPreviousVersion();
+			lastItemLoadAttempted = "Previous Release - " + validationConfig.getPreviousRelease();
 			releaseVersionLoader.loadPreviousVersion(validationConfig.getPreviousRelease(), validationConfig.getReleaseFileToCreationTimeMap(), executionConfig);
 			if (releaseVersionLoader.isUnknownVersion(executionConfig.getPreviousVersion())) {
 				statusReport.addFailureMessage("Failed to load previous release " + executionConfig.getPreviousVersion());
@@ -87,8 +87,8 @@ public class MysqlValidationService implements SqlAssertionValidationService {
 			}
 
 			// load dependency release
+			lastItemLoadAttempted = "Dependency Release - " + validationConfig.getExtensionDependencies();
 			releaseVersionLoader.loadDependencyVersion(validationConfig.getExtensionDependencies(), validationConfig.getReleaseFileToCreationTimeMap(), executionConfig, schemasToRemove);
-			lastItemLoadAttempted = "Dependency Release - " + executionConfig.getExtensionDependencyVersion();
 			if (releaseVersionLoader.isUnknownVersion(executionConfig.getExtensionDependencyVersion())) {
 				statusReport.addFailureMessage("Failed to load dependency release " + executionConfig.getExtensionDependencyVersion());
 			}

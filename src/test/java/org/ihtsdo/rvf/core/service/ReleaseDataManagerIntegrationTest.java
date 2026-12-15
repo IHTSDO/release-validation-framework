@@ -2,11 +2,17 @@ package org.ihtsdo.rvf.core.service;
 
 import org.apache.commons.dbcp.BasicDataSource;
 import org.apache.commons.io.FileUtils;
+import org.ihtsdo.otf.resourcemanager.ResourceManager;
 import org.ihtsdo.rvf.configuration.IntegrationTest;
+import org.ihtsdo.rvf.core.service.config.ValidationMysqlBinaryStorageConfig;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.ResourceLoader;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import jakarta.annotation.Resource;
+import java.io.ByteArrayOutputStream;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.net.URL;
@@ -22,6 +28,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -30,6 +37,10 @@ class ReleaseDataManagerIntegrationTest extends IntegrationTest {
 	private BasicDataSource dataSource;
 	@Autowired
 	private ReleaseDataManager releaseDataManager;
+	@Autowired
+	private ValidationMysqlBinaryStorageConfig mysqlBinaryStorageConfig;
+	@Autowired
+	private ResourceLoader cloudResourceLoader;
 
 	@Test
 	void testLoadSctData() throws Exception {
@@ -187,6 +198,40 @@ class ReleaseDataManagerIntegrationTest extends IntegrationTest {
 		} finally {
 			releaseDataManager.dropSchema(schemaName);
 			FileUtils.deleteQuietly(dir);
+		}
+	}
+
+	@Test
+	void testFailedBinaryArchiveRestoreLeavesNoSchema() throws Exception {
+		String schemaName = "rvf_binary_archive_restore_failure_test";
+		String archiveName = schemaName + ".zip";
+		ByteArrayOutputStream archive = new ByteArrayOutputStream();
+		try (ZipOutputStream out = new ZipOutputStream(archive)) {
+			out.putNextEntry(new ZipEntry(schemaName + "/concept_s.MYD"));
+			out.write(new byte[1000]);
+			out.closeEntry();
+		}
+		ResourceManager resourceManager = new ResourceManager(mysqlBinaryStorageConfig, cloudResourceLoader);
+		resourceManager.writeResource(archiveName, new ByteArrayInputStream(archive.toByteArray()));
+		File mysqlDataDir = Files.createTempDirectory("rvf-mysql-data").toFile();
+		// MySQL runs in a container, so stand in for the schema folder it would create on the host.
+		// A file in its place makes the extraction fail.
+		Files.createFile(mysqlDataDir.toPath().resolve(schemaName));
+		Object originalDataDir = ReflectionTestUtils.getField(releaseDataManager, "mysqlDataDir");
+		ReflectionTestUtils.setField(releaseDataManager, "mysqlDataDir", mysqlDataDir.getAbsolutePath());
+		try {
+			assertFalse(releaseDataManager.restoreReleaseFromBinaryArchive(schemaName), "an archive that fails to extract must not be restored");
+			assertFalse(releaseDataManager.isKnownRelease(schemaName), "the schema created for the restore must be forgotten");
+			try (Connection connection = dataSource.getConnection();
+				 ResultSet catalogs = connection.getMetaData().getCatalogs()) {
+				while (catalogs.next()) {
+					assertFalse(schemaName.equals(catalogs.getString(1)), "the schema created for the restore must be dropped");
+				}
+			}
+		} finally {
+			ReflectionTestUtils.setField(releaseDataManager, "mysqlDataDir", originalDataDir);
+			resourceManager.deleteResource(archiveName);
+			FileUtils.deleteQuietly(mysqlDataDir);
 		}
 	}
 }

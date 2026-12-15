@@ -7,7 +7,9 @@ import org.ihtsdo.otf.resourcemanager.ManualResourceConfiguration;
 import org.ihtsdo.otf.resourcemanager.ResourceConfiguration.Cloud;
 import org.ihtsdo.otf.resourcemanager.ResourceManager;
 import org.ihtsdo.otf.rest.exception.BusinessServiceException;
+import org.ihtsdo.otf.utils.ZipFileUtils;
 import org.ihtsdo.rvf.core.service.config.MysqlExecutionConfig;
+import org.ihtsdo.rvf.core.service.config.ReleasePackageZipLimits;
 import org.ihtsdo.rvf.core.service.config.ValidationJobResourceConfig;
 import org.ihtsdo.rvf.core.service.config.ValidationReleaseStorageConfig;
 import org.ihtsdo.rvf.core.service.config.ValidationRunConfig;
@@ -52,6 +54,7 @@ public class ReleaseAcquisitionService {
 	private final ResourceLoader cloudResourceLoader;
 	private final String emptyRf2Filename;
 	private final ValidationReleaseStorageConfig releaseStorageConfig;
+	private final ReleasePackageZipLimits releasePackageZipLimits;
 
 	private ResourceManager releaseSourceManager;
 
@@ -60,12 +63,14 @@ public class ReleaseAcquisitionService {
 			ValidationJobResourceConfig jobResourceConfig,
 			ResourceLoader cloudResourceLoader,
 			@Value("${rvf.empty-release-file}") String emptyRf2Filename,
-			ValidationReleaseStorageConfig releaseStorageConfig) {
+			ValidationReleaseStorageConfig releaseStorageConfig,
+			ReleasePackageZipLimits releasePackageZipLimits) {
 		this.moduleStorageCoordinator = moduleStorageCoordinator;
 		this.jobResourceConfig = jobResourceConfig;
 		this.cloudResourceLoader = cloudResourceLoader;
 		this.emptyRf2Filename = emptyRf2Filename;
 		this.releaseStorageConfig = releaseStorageConfig;
+		this.releasePackageZipLimits = releasePackageZipLimits;
 	}
 
 	private final Logger logger = LoggerFactory.getLogger(ReleaseAcquisitionService.class);
@@ -133,36 +138,58 @@ public class ReleaseAcquisitionService {
 		long s3StreamingStart = System.currentTimeMillis();
 		InputStream prospectiveInput = downloadProspectiveReleaseFile(validationConfig, jobResource);
 		InputStream manifestInput = downloadProspectiveManifestFile(validationConfig, jobResource);
-		if (prospectiveInput != null) {
-			try (OutputStream out = new FileOutputStream(prospectiveFile)) {
-				IOUtils.copy(prospectiveInput, out);
-			} finally {
-				IOUtils.closeQuietly(prospectiveInput, null);
+		try {
+			if (prospectiveInput != null) {
+				try (OutputStream out = new FileOutputStream(prospectiveFile)) {
+					IOUtils.copy(prospectiveInput, out);
+				} finally {
+					IOUtils.closeQuietly(prospectiveInput, null);
+				}
+				logger.debug("local prospective file {}", prospectiveFile.getAbsolutePath());
+				// Registered first, so that the file is cleaned up even when the check below rejects it
+				validationConfig.setLocalProspectiveFile(prospectiveFile);
+				validationConfig.addLocalReleaseFile(prospectiveFile);
+				checkUserPackageWithinLimits(prospectiveFile);
 			}
-			logger.debug("local prospective file {}", prospectiveFile.getAbsolutePath());
-			validationConfig.setLocalProspectiveFile(prospectiveFile);
-			validationConfig.addLocalReleaseFile(prospectiveFile);
-		}
-		if (manifestInput != null) {
-			String manifestFilename = validationConfig.getManifestFileFullPath().substring(validationConfig.getManifestFileFullPath().lastIndexOf(Folder.SEPARATOR) + 1);
-			File manifestFile = new File (localDirectory + Folder.SEPARATOR + manifestFilename);
-			if (manifestFile.isFile() && manifestFile.exists()) {
-				Files.delete(manifestFile.toPath());
-			}
-			if (!manifestFile.createNewFile()) {
-				throw new FileExistsException(FILE_ALREADY_EXISTS_MSG + manifestFile.getAbsolutePath());
-			}
+			if (manifestInput != null) {
+				String manifestFilename = validationConfig.getManifestFileFullPath().substring(validationConfig.getManifestFileFullPath().lastIndexOf(Folder.SEPARATOR) + 1);
+				File manifestFile = new File (localDirectory + Folder.SEPARATOR + manifestFilename);
+				if (manifestFile.isFile() && manifestFile.exists()) {
+					Files.delete(manifestFile.toPath());
+				}
+				if (!manifestFile.createNewFile()) {
+					throw new FileExistsException(FILE_ALREADY_EXISTS_MSG + manifestFile.getAbsolutePath());
+				}
 
-			// Copy manifest input stream to local file
-			try (Writer out = new FileWriter(manifestFile)) {
-				IOUtils.copy(manifestInput, out, StandardCharsets.UTF_8);
-			} finally {
-				IOUtils.closeQuietly(manifestInput, null);
+				// Copy manifest input stream to local file
+				try (Writer out = new FileWriter(manifestFile)) {
+					IOUtils.copy(manifestInput, out, StandardCharsets.UTF_8);
+				} finally {
+					IOUtils.closeQuietly(manifestInput, null);
+				}
+				validationConfig.setLocalManifestFile(manifestFile);
 			}
-			validationConfig.setLocalManifestFile(manifestFile);
+		} finally {
+			// Both are closed where they are read; this covers a failure before then, such as the package check rejecting the package
+			IOUtils.closeQuietly(prospectiveInput, null);
+			IOUtils.closeQuietly(manifestInput, null);
 		}
 		logger.info("Time taken {} seconds to download files {} from s3", (System.currentTimeMillis()-s3StreamingStart)/1000 ,
 				validationConfig.getProspectiveFileFullPath());
+	}
+
+	/**
+	 * Rejects a package a user supplied that is over the zip limits, before anything unzips it.
+	 * Every later reader extracts all or part of this same file, so none of them can write more than the limits allow.
+	 */
+	void checkUserPackageWithinLimits(File packageFile) throws IOException {
+		long start = System.currentTimeMillis();
+		try {
+			ZipFileUtils.checkWithinLimits(packageFile, releasePackageZipLimits.forUserPackage());
+		} catch (IOException e) {
+			throw new IOException("The release package " + packageFile.getName() + " was rejected: " + e.getMessage(), e);
+		}
+		logger.info("Checked {} against the zip limits in {} seconds", packageFile.getName(), (System.currentTimeMillis() - start) / 1000);
 	}
 
 	private InputStream downloadProspectiveReleaseFile(ValidationRunConfig validationConfig, ResourceManager jobResource) throws IOException {
