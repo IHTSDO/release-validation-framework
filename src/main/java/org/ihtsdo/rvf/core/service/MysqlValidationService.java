@@ -215,28 +215,23 @@ public class MysqlValidationService implements SqlAssertionValidationService {
 		
 	}
 
-	private List<TestRunItem> executeAssertionsConcurrently(MysqlExecutionConfig executionConfig, Collection<Assertion> assertions,
+	List<TestRunItem> executeAssertionsConcurrently(MysqlExecutionConfig executionConfig, Collection<Assertion> assertions,
 			int batchSize, String reportStorage) throws ExecutionException, InterruptedException {
 		List<Future<Collection<TestRunItem>>> tasks = new ArrayList<>();
 		List<TestRunItem> results = new ArrayList<>();
+		final List<Assertion> toRun = assertions.stream().filter(assertion -> !isExcluded(executionConfig, assertion)).toList();
 		int counter = 1;
 		List<Assertion> batch = null;
-		for (final Assertion assertion: assertions) {
-			UUID assertionUUID = assertion.getUuid();
-			if (executionConfig.getAssertionExclusionList() != null && executionConfig.getAssertionExclusionList().contains(assertionUUID.toString())) {
-				continue;
-			}
+		for (final Assertion assertion: toRun) {
 			if (batch == null) {
 				batch = new ArrayList<>();
 			}
 			batch.add(assertion);
-			if (counter % batchSize == 0 || counter == assertions.size()) {
+			if (counter % batchSize == 0 || counter == toRun.size()) {
 				final List<Assertion> work = batch;
-				LOGGER.info("Started executing assertion {} of {}", counter, assertions.size());
+				LOGGER.info("Submitting assertions up to {} of {}", counter, toRun.size());
 				final Future<Collection<TestRunItem>> future = executorService.submit(() -> assertionExecutionService.executeAssertions(work, executionConfig));
-				LOGGER.info("Finished executing assertion {} of {}", counter, assertions.size());
-				// reporting every 10 assertions
-				reportService.writeProgress(String.format("[%1s] of [%2s] assertions are started.", counter, assertions.size()), reportStorage);
+				reportService.writeProgress(String.format("[%1s] of [%2s] assertions are started.", counter, toRun.size()), reportStorage);
 				tasks.add(future);
 				batch = null;
 			}
@@ -250,13 +245,18 @@ public class MysqlValidationService implements SqlAssertionValidationService {
 		return results;
 	}
 
+	private static boolean isExcluded(MysqlExecutionConfig executionConfig, Assertion assertion) {
+		List<String> exclusions = executionConfig.getAssertionExclusionList();
+		return exclusions != null && assertion.getUuid() != null && exclusions.contains(assertion.getUuid().toString());
+	}
+
 	private List<TestRunItem> executeAssertions(MysqlExecutionConfig executionConfig, Collection<Assertion> assertions, String reportStorage) {
 		
 		List<TestRunItem> results = new ArrayList<>();
 		int counter = 1;
 		for (Assertion assertion: assertions) {
 			UUID assertionUUID = assertion.getUuid();
-			if (executionConfig.getAssertionExclusionList() != null && executionConfig.getAssertionExclusionList().contains(assertionUUID.toString())) {
+			if (isExcluded(executionConfig, assertion)) {
 				continue;
 			}
 
